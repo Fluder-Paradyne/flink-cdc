@@ -47,6 +47,14 @@ public class MongoIdExtractor {
                         "Primary key column '" + pk + "' is not present in schema of " + tableId);
             }
         }
+        for (String columnName : schema.getColumnNames()) {
+            if ("_id".equals(columnName) && !schema.primaryKeys().contains(columnName)) {
+                throw new IllegalArgumentException(
+                        "MongoDB sink uses _id as the document key. Table "
+                                + tableId
+                                + " has a non-primary-key column named '_id'.");
+            }
+        }
     }
 
     public static Object extractId(RecordData record, Schema schema, ZoneId zoneId) {

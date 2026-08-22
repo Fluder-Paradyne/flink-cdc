@@ -153,6 +153,44 @@ public class MongoTestUtils {
                                 new Object[] {3, BinaryStringData.fromString("value3"), true})));
     }
 
+    public static List<Event> primaryKeyUpdateEvents(TableId tableId) {
+        Schema schema = baseSchema();
+        BinaryRecordDataGenerator generator = generator();
+        return Arrays.asList(
+                new CreateTableEvent(tableId, schema),
+                DataChangeEvent.insertEvent(
+                        tableId,
+                        generator.generate(
+                                new Object[] {
+                                    1,
+                                    1.0,
+                                    BinaryStringData.fromString("value1"),
+                                    true,
+                                    DecimalData.fromBigDecimal(new BigDecimal("10.00"), 10, 2),
+                                    TimestampData.fromMillis(1633024800000L)
+                                })),
+                DataChangeEvent.updateEvent(
+                        tableId,
+                        generator.generate(
+                                new Object[] {
+                                    1,
+                                    1.0,
+                                    BinaryStringData.fromString("value1"),
+                                    true,
+                                    DecimalData.fromBigDecimal(new BigDecimal("10.00"), 10, 2),
+                                    TimestampData.fromMillis(1633024800000L)
+                                }),
+                        generator.generate(
+                                new Object[] {
+                                    10,
+                                    1.5,
+                                    BinaryStringData.fromString("moved"),
+                                    true,
+                                    DecimalData.fromBigDecimal(new BigDecimal("10.00"), 10, 2),
+                                    TimestampData.fromMillis(1633024800000L)
+                                })));
+    }
+
     public static Schema baseSchema() {
         return Schema.newBuilder()
                 .column(new PhysicalColumn("id", DataTypes.INT().notNull(), null))

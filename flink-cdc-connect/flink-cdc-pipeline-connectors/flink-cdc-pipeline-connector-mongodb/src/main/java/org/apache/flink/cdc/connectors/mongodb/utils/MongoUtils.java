@@ -37,13 +37,14 @@ public class MongoUtils {
     private MongoUtils() {}
 
     public static MongoClient createClient(MongoSinkSettings settings) {
+        ConnectionString connectionString = new ConnectionString(settings.getConnectionString());
         MongoClientSettings.Builder builder =
                 MongoClientSettings.builder()
-                        .applyConnectionString(new ConnectionString(settings.getConnectionString()))
+                        .applyConnectionString(connectionString)
                         .writeConcern(WriteConcern.valueOf(settings.getWriteConcern()))
                         .applyToConnectionPoolSettings(
                                 pool -> pool.maxSize(settings.getMaxConnectionPoolSize()));
-        if (settings.getUsername() != null && settings.getPassword() != null) {
+        if (shouldAttachCredential(connectionString, settings)) {
             String authSource = resolveAuthSource(settings.getConnectionString());
             builder.credential(
                     MongoCredential.createCredential(
@@ -52,6 +53,18 @@ public class MongoUtils {
                             settings.getPassword().toCharArray()));
         }
         return MongoClients.create(builder.build());
+    }
+
+    /**
+     * Overlay a discrete username/password only when the URI does not already carry credentials.
+     * Otherwise {@link MongoCredential#createCredential} would replace the URI auth mechanism.
+     */
+    static boolean shouldAttachCredential(
+            ConnectionString connectionString, MongoSinkSettings settings) {
+        if (settings.getUsername() == null || settings.getPassword() == null) {
+            return false;
+        }
+        return connectionString.getCredential() == null;
     }
 
     /**

@@ -157,4 +157,34 @@ class MongoRowConverterTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("requires a primary key");
     }
+
+    @Test
+    void testRejectNonPrimaryKeyIdColumn() {
+        Schema schema =
+                Schema.newBuilder()
+                        .column(new PhysicalColumn("pk", DataTypes.INT().notNull(), null))
+                        .column(new PhysicalColumn("_id", DataTypes.STRING(), null))
+                        .primaryKey("pk")
+                        .build();
+        assertThatThrownBy(
+                        () ->
+                                MongoIdExtractor.validatePrimaryKey(
+                                        org.apache.flink.cdc.common.event.TableId.tableId(
+                                                "db", "t"),
+                                        schema))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("non-primary-key column named '_id'");
+    }
+
+    @Test
+    void testAllowPrimaryKeyNamedId() {
+        Schema schema =
+                Schema.newBuilder()
+                        .column(new PhysicalColumn("_id", DataTypes.INT().notNull(), null))
+                        .column(new PhysicalColumn("name", DataTypes.STRING(), null))
+                        .primaryKey("_id")
+                        .build();
+        MongoIdExtractor.validatePrimaryKey(
+                org.apache.flink.cdc.common.event.TableId.tableId("db", "t"), schema);
+    }
 }

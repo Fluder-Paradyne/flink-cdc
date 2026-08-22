@@ -18,7 +18,6 @@
 package org.apache.flink.cdc.connectors.mongodb.sink;
 
 import org.apache.flink.api.connector.sink2.SinkWriter;
-import org.apache.flink.cdc.common.data.RecordData;
 import org.apache.flink.cdc.common.event.CreateTableEvent;
 import org.apache.flink.cdc.common.event.DataChangeEvent;
 import org.apache.flink.cdc.common.event.DropTableEvent;
@@ -52,6 +51,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** Buffers CDC events and flushes them as MongoDB bulk writes. */
 public class MongoEventSinkWriter implements SinkWriter<Event> {
@@ -115,6 +115,7 @@ public class MongoEventSinkWriter implements SinkWriter<Event> {
             throw new IllegalStateException("Schema of " + tableId + " does not exist.");
         }
         Schema updated = SchemaUtils.applySchemaChangeEvent(current, event);
+        MongoIdExtractor.validatePrimaryKey(tableId, updated);
         schemaMaps.put(tableId, updated);
     }
 
@@ -126,17 +127,27 @@ public class MongoEventSinkWriter implements SinkWriter<Event> {
         }
         MongoIdExtractor.validatePrimaryKey(event.tableId(), schema);
         MongoNamespace namespace = MongoUtils.resolveNamespace(event.tableId(), settings);
-        RecordData record = event.op() == OperationType.DELETE ? event.before() : event.after();
-        Object id = MongoIdExtractor.extractId(record, schema, zoneId);
-        WriteModel<Document> model;
         if (event.op() == OperationType.DELETE) {
-            model = new DeleteOneModel<>(Filters.eq("_id", id));
-        } else {
-            Document document = MongoRowConverter.toDocument(record, schema, zoneId);
-            model =
-                    new ReplaceOneModel<>(
-                            Filters.eq("_id", id), document, new ReplaceOptions().upsert(true));
+            Object id = MongoIdExtractor.extractId(event.before(), schema, zoneId);
+            enqueue(namespace, new DeleteOneModel<>(Filters.eq("_id", id)));
+            return;
         }
+        Object newId = MongoIdExtractor.extractId(event.after(), schema, zoneId);
+        if (event.before() != null
+                && (event.op() == OperationType.UPDATE || event.op() == OperationType.REPLACE)) {
+            Object oldId = MongoIdExtractor.extractId(event.before(), schema, zoneId);
+            if (!Objects.equals(oldId, newId)) {
+                enqueue(namespace, new DeleteOneModel<>(Filters.eq("_id", oldId)));
+            }
+        }
+        Document document = MongoRowConverter.toDocument(event.after(), schema, zoneId);
+        enqueue(
+                namespace,
+                new ReplaceOneModel<>(
+                        Filters.eq("_id", newId), document, new ReplaceOptions().upsert(true)));
+    }
+
+    private void enqueue(MongoNamespace namespace, WriteModel<Document> model) {
         buffer.computeIfAbsent(namespace, key -> new ArrayList<>()).add(model);
         buffered++;
     }

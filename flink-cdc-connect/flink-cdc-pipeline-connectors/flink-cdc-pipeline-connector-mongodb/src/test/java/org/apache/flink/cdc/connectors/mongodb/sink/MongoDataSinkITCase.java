@@ -91,6 +91,19 @@ abstract class MongoDataSinkITCase {
     }
 
     @Test
+    void testPrimaryKeyUpdateDeletesOldId() throws Exception {
+        TableId tableId = TableId.tableId("inventory", "pk_move");
+        runJob(MongoTestUtils.primaryKeyUpdateEvents(tableId));
+
+        List<Document> docs = readAll("inventory", "pk_move");
+        assertThat(docs).hasSize(1);
+        assertThat(findByIdOrNull(docs, 1)).isNull();
+        Document moved = findById(docs, 10);
+        assertThat(moved.get("name")).isEqualTo("moved");
+        assertThat(moved.get("number")).isEqualTo(1.5d);
+    }
+
+    @Test
     void testAddColumnIsNoOp() throws Exception {
         TableId tableId = TableId.tableId("inventory", "evolved");
         runJob(MongoTestUtils.addColumnEvents(tableId));

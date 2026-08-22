@@ -42,6 +42,7 @@ import java.sql.DriverManager;
 import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -132,7 +133,7 @@ class MySqlToMongoE2eITCase extends PipelineTestEnvironment {
                     "INSERT INTO products VALUES (default,'new-item','freshly inserted',1.23)");
         }
 
-        waitForCount(database, "products", 9);
+        waitForChangelog(database, "products");
         List<Document> after = readAll(database, "products");
         assertThat(findName(after, 101)).isEqualTo("updated-scooter");
         assertThat(after.stream().noneMatch(doc -> Integer.valueOf(109).equals(doc.get("_id"))))
@@ -159,6 +160,29 @@ class MySqlToMongoE2eITCase extends PipelineTestEnvironment {
                         + collection
                         + ", last count="
                         + actual);
+    }
+
+    private void waitForChangelog(String database, String collection) throws Exception {
+        long deadline = System.currentTimeMillis() + EVENT_WAITING_TIMEOUT.toMillis();
+        List<Document> docs = Collections.emptyList();
+        while (System.currentTimeMillis() < deadline) {
+            docs = readAll(database, collection);
+            boolean updated = "updated-scooter".equals(findName(docs, 101));
+            boolean deleted =
+                    docs.stream().noneMatch(doc -> Integer.valueOf(109).equals(doc.get("_id")));
+            boolean inserted = docs.stream().anyMatch(doc -> "new-item".equals(doc.get("name")));
+            if (updated && deleted && inserted) {
+                return;
+            }
+            Thread.sleep(500);
+        }
+        throw new AssertionError(
+                "Timed out waiting for changelog in "
+                        + database
+                        + "."
+                        + collection
+                        + ", last documents="
+                        + docs);
     }
 
     private List<Document> readAll(String database, String collection) {

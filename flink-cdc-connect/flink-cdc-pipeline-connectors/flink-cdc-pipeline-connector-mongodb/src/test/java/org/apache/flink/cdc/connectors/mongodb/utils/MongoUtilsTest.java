@@ -20,6 +20,7 @@ package org.apache.flink.cdc.connectors.mongodb.utils;
 import org.apache.flink.cdc.common.event.TableId;
 import org.apache.flink.cdc.connectors.mongodb.sink.MongoSinkSettings;
 
+import com.mongodb.ConnectionString;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -82,6 +83,36 @@ class MongoUtilsTest {
                         () -> MongoUtils.resolveNamespace(TableId.tableId("only_table"), settings))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("database");
+    }
+
+    @Test
+    void testDoNotOverlayCredentialWhenUriAlreadyHasUser() {
+        String uri =
+                MongoUtils.buildConnectionString(
+                        null, "localhost:27017", "user", "secret", "authMechanism=SCRAM-SHA-1");
+        MongoSinkSettings settings =
+                new MongoSinkSettings(uri, "user", "secret", null, 500, 5000L, 3, "majority", 20);
+        assertThat(MongoUtils.shouldAttachCredential(new ConnectionString(uri), settings))
+                .isFalse();
+    }
+
+    @Test
+    void testOverlayCredentialWhenUriHasNoUser() {
+        MongoSinkSettings settings =
+                new MongoSinkSettings(
+                        "mongodb://localhost:27017",
+                        "user",
+                        "secret",
+                        null,
+                        500,
+                        5000L,
+                        3,
+                        "majority",
+                        20);
+        assertThat(
+                        MongoUtils.shouldAttachCredential(
+                                new ConnectionString("mongodb://localhost:27017"), settings))
+                .isTrue();
     }
 
     private static MongoSinkSettings settings(String database) {
