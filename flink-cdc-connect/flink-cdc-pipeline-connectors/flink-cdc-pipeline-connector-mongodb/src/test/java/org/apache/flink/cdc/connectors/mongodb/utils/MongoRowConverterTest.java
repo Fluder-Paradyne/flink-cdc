@@ -75,7 +75,7 @@ class MongoRowConverterTest {
                         schema,
                         UTC);
 
-        assertThat(document.get("_id")).isEqualTo(1);
+        assertThat(document.get("_id")).isEqualTo(1L);
         assertThat(document.containsKey("id")).isFalse();
         assertThat(document.get("name")).isEqualTo("scooter");
         assertThat(document.get("amount")).isEqualTo(new Decimal128(new BigDecimal("3.14")));
@@ -100,7 +100,7 @@ class MongoRowConverterTest {
                         schema,
                         UTC);
 
-        assertThat(document.get("_id")).isEqualTo(new Document("a", 7).append("b", "x"));
+        assertThat(document.get("_id")).isEqualTo(new Document("a", 7L).append("b", "x"));
         assertThat(document.containsKey("a")).isFalse();
         assertThat(document.containsKey("b")).isFalse();
         assertThat(document.get("val")).isEqualTo(9);
@@ -174,6 +174,21 @@ class MongoRowConverterTest {
                                         schema))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("non-primary-key column named '_id'");
+    }
+
+    @Test
+    void testIntegerPrimaryKeyIsCanonicalizedToLong() {
+        assertThat(MongoIdExtractor.canonicalizeId(1)).isEqualTo(1L);
+        assertThat(MongoIdExtractor.canonicalizeId((short) 2)).isEqualTo(2L);
+        assertThat(MongoIdExtractor.canonicalizeId((byte) 3)).isEqualTo(3L);
+        assertThat(MongoIdExtractor.canonicalizeId(4L)).isEqualTo(4L);
+    }
+
+    @Test
+    void testRejectOutOfRangeDecimal() {
+        assertThatThrownBy(() -> MongoRowConverter.toDecimal128(new BigDecimal("1E7000")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Decimal128");
     }
 
     @Test

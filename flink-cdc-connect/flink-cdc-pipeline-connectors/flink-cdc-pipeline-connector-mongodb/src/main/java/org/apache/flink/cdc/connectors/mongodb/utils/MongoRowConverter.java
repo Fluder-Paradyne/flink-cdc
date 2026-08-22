@@ -171,11 +171,12 @@ public class MongoRowConverter {
         }
     }
 
-    private static Object toDecimal128(BigDecimal value) {
+    static Object toDecimal128(BigDecimal value) {
         try {
             return new Decimal128(value);
         } catch (NumberFormatException e) {
-            return value.toPlainString();
+            throw new IllegalArgumentException(
+                    "DECIMAL value is outside the BSON Decimal128 range: " + value, e);
         }
     }
 

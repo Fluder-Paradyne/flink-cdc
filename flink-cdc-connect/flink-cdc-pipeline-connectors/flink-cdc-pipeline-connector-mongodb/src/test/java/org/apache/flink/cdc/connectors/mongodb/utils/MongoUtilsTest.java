@@ -86,33 +86,30 @@ class MongoUtilsTest {
     }
 
     @Test
-    void testDoNotOverlayCredentialWhenUriAlreadyHasUser() {
+    void testInjectUserInfoIntoUriPreservesQuery() {
         String uri =
                 MongoUtils.buildConnectionString(
-                        null, "localhost:27017", "user", "secret", "authMechanism=SCRAM-SHA-1");
-        MongoSinkSettings settings =
-                new MongoSinkSettings(uri, "user", "secret", null, 500, 5000L, 3, "majority", 20);
-        assertThat(MongoUtils.shouldAttachCredential(new ConnectionString(uri), settings))
-                .isFalse();
+                        "mongodb://localhost:27017/?authSource=appdb&authMechanism=PLAIN",
+                        null,
+                        "user",
+                        "secret",
+                        null);
+        assertThat(uri)
+                .startsWith("mongodb://user:secret@localhost:27017/")
+                .contains("authSource=appdb")
+                .contains("authMechanism=PLAIN");
+        assertThat(new ConnectionString(uri).getCredential().getSource()).isEqualTo("appdb");
     }
 
     @Test
-    void testOverlayCredentialWhenUriHasNoUser() {
-        MongoSinkSettings settings =
-                new MongoSinkSettings(
-                        "mongodb://localhost:27017",
-                        "user",
-                        "secret",
-                        null,
-                        500,
-                        5000L,
-                        3,
-                        "majority",
-                        20);
-        assertThat(
-                        MongoUtils.shouldAttachCredential(
-                                new ConnectionString("mongodb://localhost:27017"), settings))
-                .isTrue();
+    void testInjectUserInfoDoesNotOverrideExistingUser() {
+        String uri =
+                MongoUtils.injectUserInfo(
+                        "mongodb://existing:pwd@localhost:27017/?authSource=appdb",
+                        "other",
+                        "secret");
+        assertThat(uri).contains("mongodb://existing:pwd@localhost:27017/");
+        assertThat(uri).doesNotContain("other");
     }
 
     private static MongoSinkSettings settings(String database) {

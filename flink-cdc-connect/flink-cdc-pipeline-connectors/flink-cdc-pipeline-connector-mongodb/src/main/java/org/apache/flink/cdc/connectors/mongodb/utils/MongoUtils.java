@@ -22,7 +22,6 @@ import org.apache.flink.cdc.connectors.mongodb.sink.MongoSinkSettings;
 
 import com.mongodb.ConnectionString;
 import com.mongodb.MongoClientSettings;
-import com.mongodb.MongoCredential;
 import com.mongodb.WriteConcern;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
@@ -38,33 +37,13 @@ public class MongoUtils {
 
     public static MongoClient createClient(MongoSinkSettings settings) {
         ConnectionString connectionString = new ConnectionString(settings.getConnectionString());
-        MongoClientSettings.Builder builder =
+        return MongoClients.create(
                 MongoClientSettings.builder()
                         .applyConnectionString(connectionString)
                         .writeConcern(WriteConcern.valueOf(settings.getWriteConcern()))
                         .applyToConnectionPoolSettings(
-                                pool -> pool.maxSize(settings.getMaxConnectionPoolSize()));
-        if (shouldAttachCredential(connectionString, settings)) {
-            String authSource = resolveAuthSource(settings.getConnectionString());
-            builder.credential(
-                    MongoCredential.createCredential(
-                            settings.getUsername(),
-                            authSource,
-                            settings.getPassword().toCharArray()));
-        }
-        return MongoClients.create(builder.build());
-    }
-
-    /**
-     * Overlay a discrete username/password only when the URI does not already carry credentials.
-     * Otherwise {@link MongoCredential#createCredential} would replace the URI auth mechanism.
-     */
-    static boolean shouldAttachCredential(
-            ConnectionString connectionString, MongoSinkSettings settings) {
-        if (settings.getUsername() == null || settings.getPassword() == null) {
-            return false;
-        }
-        return connectionString.getCredential() == null;
+                                pool -> pool.maxSize(settings.getMaxConnectionPoolSize()))
+                        .build());
     }
 
     /**
@@ -95,7 +74,7 @@ public class MongoUtils {
     public static String buildConnectionString(
             String uri, String hosts, String username, String password, String connectionOptions) {
         if (uri != null && !uri.isEmpty()) {
-            return appendOptions(uri, connectionOptions);
+            return appendOptions(injectUserInfo(uri, username, password), connectionOptions);
         }
         if (hosts == null || hosts.isEmpty()) {
             throw new IllegalArgumentException("Either 'uri' or 'hosts' must be provided.");
@@ -116,6 +95,36 @@ public class MongoUtils {
         return builder.toString();
     }
 
+    static String injectUserInfo(String uri, String username, String password) {
+        if (username == null || username.isEmpty()) {
+            return uri;
+        }
+        int schemeEnd = uri.indexOf("://");
+        if (schemeEnd < 0) {
+            throw new IllegalArgumentException("Invalid MongoDB URI: " + uri);
+        }
+        int authorityStart = schemeEnd + 3;
+        int authorityEnd = uri.length();
+        int slash = uri.indexOf('/', authorityStart);
+        int question = uri.indexOf('?', authorityStart);
+        if (slash >= 0) {
+            authorityEnd = Math.min(authorityEnd, slash);
+        }
+        if (question >= 0) {
+            authorityEnd = Math.min(authorityEnd, question);
+        }
+        // Avoid ConnectionString parsing here: a URI with authMechanism=PLAIN and no
+        // userinfo throws before we can inject credentials.
+        if (uri.substring(authorityStart, authorityEnd).contains("@")) {
+            return uri;
+        }
+        String userInfo = encode(username);
+        if (password != null) {
+            userInfo = userInfo + ':' + encode(password);
+        }
+        return uri.substring(0, authorityStart) + userInfo + '@' + uri.substring(authorityStart);
+    }
+
     private static String appendOptions(String uri, String connectionOptions) {
         if (connectionOptions == null || connectionOptions.isEmpty()) {
             return uri;
@@ -131,17 +140,9 @@ public class MongoUtils {
         return options.startsWith("?") ? options.substring(1) : options;
     }
 
-    private static String resolveAuthSource(String connectionString) {
-        ConnectionString parsed = new ConnectionString(connectionString);
-        if (parsed.getCredential() != null && parsed.getCredential().getSource() != null) {
-            return parsed.getCredential().getSource();
-        }
-        return "admin";
-    }
-
     private static String encode(String value) {
         try {
-            return URLEncoder.encode(value, StandardCharsets.UTF_8.name());
+            return URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20");
         } catch (UnsupportedEncodingException e) {
             throw new IllegalStateException("UTF-8 is not supported", e);
         }

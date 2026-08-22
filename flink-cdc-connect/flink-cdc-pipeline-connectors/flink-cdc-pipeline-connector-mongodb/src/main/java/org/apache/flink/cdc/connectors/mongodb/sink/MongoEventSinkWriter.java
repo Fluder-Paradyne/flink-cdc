@@ -20,11 +20,14 @@ package org.apache.flink.cdc.connectors.mongodb.sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
 import org.apache.flink.cdc.common.event.CreateTableEvent;
 import org.apache.flink.cdc.common.event.DataChangeEvent;
+import org.apache.flink.cdc.common.event.DropColumnEvent;
 import org.apache.flink.cdc.common.event.DropTableEvent;
 import org.apache.flink.cdc.common.event.Event;
 import org.apache.flink.cdc.common.event.OperationType;
+import org.apache.flink.cdc.common.event.RenameColumnEvent;
 import org.apache.flink.cdc.common.event.SchemaChangeEvent;
 import org.apache.flink.cdc.common.event.TableId;
+import org.apache.flink.cdc.common.schema.Column;
 import org.apache.flink.cdc.common.schema.Schema;
 import org.apache.flink.cdc.common.utils.SchemaUtils;
 import org.apache.flink.cdc.connectors.mongodb.utils.MongoIdExtractor;
@@ -114,9 +117,48 @@ public class MongoEventSinkWriter implements SinkWriter<Event> {
         if (current == null) {
             throw new IllegalStateException("Schema of " + tableId + " does not exist.");
         }
-        Schema updated = SchemaUtils.applySchemaChangeEvent(current, event);
+        Schema updated = applyLocalSchemaChange(current, event);
         MongoIdExtractor.validatePrimaryKey(tableId, updated);
         schemaMaps.put(tableId, updated);
+    }
+
+    static Schema applyLocalSchemaChange(Schema current, SchemaChangeEvent event) {
+        if (event instanceof DropColumnEvent) {
+            List<String> dropped = ((DropColumnEvent) event).getDroppedColumnNames();
+            for (String pk : current.primaryKeys()) {
+                if (dropped.contains(pk)) {
+                    throw new IllegalArgumentException(
+                            "Cannot drop primary key column '"
+                                    + pk
+                                    + "' of table "
+                                    + event.tableId()
+                                    + " because the MongoDB sink uses it as document _id.");
+                }
+            }
+        }
+        Schema updated = SchemaUtils.applySchemaChangeEvent(current, event);
+        if (event instanceof RenameColumnEvent) {
+            Map<String, String> mapping = ((RenameColumnEvent) event).getNameMapping();
+            List<String> remapped = new ArrayList<>();
+            for (String pk : current.primaryKeys()) {
+                remapped.add(mapping.getOrDefault(pk, pk));
+            }
+            return rebuildWithPrimaryKeys(updated, remapped);
+        }
+        return updated;
+    }
+
+    private static Schema rebuildWithPrimaryKeys(Schema schema, List<String> primaryKeys) {
+        Schema.Builder builder = Schema.newBuilder();
+        for (Column column : schema.getColumns()) {
+            builder.column(column);
+        }
+        builder.primaryKey(primaryKeys);
+        if (schema.comment() != null) {
+            builder.comment(schema.comment());
+        }
+        builder.options(schema.options());
+        return builder.build();
     }
 
     private void addWriteModel(DataChangeEvent event) {

@@ -18,6 +18,8 @@
 package org.apache.flink.cdc.connectors.mongodb.sink;
 
 import org.apache.flink.cdc.common.annotation.Internal;
+import org.apache.flink.cdc.common.event.DataChangeEvent;
+import org.apache.flink.cdc.common.function.HashFunctionProvider;
 import org.apache.flink.cdc.common.sink.DataSink;
 import org.apache.flink.cdc.common.sink.EventSinkProvider;
 import org.apache.flink.cdc.common.sink.FlinkSinkProvider;
@@ -48,6 +50,11 @@ public class MongoDataSink implements DataSink, Serializable {
     @Override
     public MetadataApplier getMetadataApplier() {
         return new MongoMetadataApplier(settings);
+    }
+
+    @Override
+    public HashFunctionProvider<DataChangeEvent> getDataChangeEventHashFunctionProvider() {
+        return new MongoHashFunctionProvider();
     }
 
     public MongoSinkSettings getSettings() {

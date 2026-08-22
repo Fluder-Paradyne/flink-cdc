@@ -191,6 +191,31 @@ public class MongoTestUtils {
                                 })));
     }
 
+    public static List<Event> integerPkTypeChangeEvents(TableId tableId) {
+        Schema intSchema =
+                Schema.newBuilder()
+                        .column(new PhysicalColumn("id", DataTypes.INT().notNull(), null))
+                        .column(new PhysicalColumn("name", DataTypes.STRING(), null))
+                        .primaryKey("id")
+                        .build();
+        BinaryRecordDataGenerator intGen =
+                new BinaryRecordDataGenerator(RowType.of(DataTypes.INT(), DataTypes.STRING()));
+        BinaryRecordDataGenerator longGen =
+                new BinaryRecordDataGenerator(RowType.of(DataTypes.BIGINT(), DataTypes.STRING()));
+        return Arrays.asList(
+                new CreateTableEvent(tableId, intSchema),
+                DataChangeEvent.insertEvent(
+                        tableId,
+                        intGen.generate(new Object[] {1, BinaryStringData.fromString("before")})),
+                new org.apache.flink.cdc.common.event.AlterColumnTypeEvent(
+                        tableId, Collections.singletonMap("id", DataTypes.BIGINT())),
+                DataChangeEvent.updateEvent(
+                        tableId,
+                        longGen.generate(new Object[] {1L, BinaryStringData.fromString("before")}),
+                        longGen.generate(
+                                new Object[] {1L, BinaryStringData.fromString("after-alter")})));
+    }
+
     public static Schema baseSchema() {
         return Schema.newBuilder()
                 .column(new PhysicalColumn("id", DataTypes.INT().notNull(), null))

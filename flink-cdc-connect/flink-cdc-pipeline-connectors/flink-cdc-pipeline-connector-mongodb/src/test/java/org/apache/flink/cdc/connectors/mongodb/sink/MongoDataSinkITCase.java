@@ -158,8 +158,13 @@ abstract class MongoDataSinkITCase {
     }
 
     private void runJob(MongoSinkSettings settings, List<Event> events) throws Exception {
+        runJob(settings, events, 1);
+    }
+
+    private void runJob(MongoSinkSettings settings, List<Event> events, int parallelism)
+            throws Exception {
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
-        env.setParallelism(1);
+        env.setParallelism(parallelism);
         env.enableCheckpointing(3000);
         MongoDataSink sink = new MongoDataSink(settings, ZoneId.of("UTC"));
         DataStream<Event> stream = env.fromCollection(events, TypeInformation.of(Event.class));
@@ -199,10 +204,22 @@ abstract class MongoDataSinkITCase {
         return found;
     }
 
+    @Test
+    void testAlterIntegerPkTypeKeepsSingleDocument() throws Exception {
+        TableId tableId = TableId.tableId("inventory", "pk_type");
+        runJob(MongoTestUtils.integerPkTypeChangeEvents(tableId));
+        List<Document> docs = readAll("inventory", "pk_type");
+        assertThat(docs).hasSize(1);
+        Document doc = findById(docs, 1);
+        assertThat(doc.get("_id")).isEqualTo(1L);
+        assertThat(doc.get("name")).isEqualTo("after-alter");
+    }
+
     private static Document findByIdOrNull(List<Document> docs, int id) {
-        return docs.stream()
-                .filter(doc -> Integer.valueOf(id).equals(doc.get("_id")))
-                .findFirst()
-                .orElse(null);
+        return docs.stream().filter(doc -> idEquals(doc.get("_id"), id)).findFirst().orElse(null);
+    }
+
+    private static boolean idEquals(Object raw, int id) {
+        return raw instanceof Number && ((Number) raw).longValue() == id;
     }
 }

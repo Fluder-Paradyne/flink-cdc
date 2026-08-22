@@ -65,7 +65,7 @@ public class MongoIdExtractor {
                 throw new IllegalArgumentException(
                         "Primary key column '" + primaryKeys.get(0) + "' is null.");
             }
-            return value;
+            return canonicalizeId(value);
         }
         Document composite = new Document();
         for (String pk : primaryKeys) {
@@ -73,9 +73,20 @@ public class MongoIdExtractor {
             if (value == null) {
                 throw new IllegalArgumentException("Primary key column '" + pk + "' is null.");
             }
-            composite.append(pk, value);
+            composite.append(pk, canonicalizeId(value));
         }
         return composite;
+    }
+
+    /**
+     * Integer PKs are stored as BSON Int64 so INT→BIGINT (and similar) schema changes keep the same
+     * {@code _id}.
+     */
+    static Object canonicalizeId(Object value) {
+        if (value instanceof Byte || value instanceof Short || value instanceof Integer) {
+            return ((Number) value).longValue();
+        }
+        return value;
     }
 
     public static Set<String> primaryKeySet(Schema schema) {

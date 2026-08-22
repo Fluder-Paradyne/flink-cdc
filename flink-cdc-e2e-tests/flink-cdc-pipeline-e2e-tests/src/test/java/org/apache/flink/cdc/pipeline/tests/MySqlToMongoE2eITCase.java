@@ -169,7 +169,12 @@ class MySqlToMongoE2eITCase extends PipelineTestEnvironment {
             docs = readAll(database, collection);
             boolean updated = "updated-scooter".equals(findName(docs, 101));
             boolean deleted =
-                    docs.stream().noneMatch(doc -> Integer.valueOf(109).equals(doc.get("_id")));
+                    docs.stream()
+                            .noneMatch(
+                                    doc ->
+                                            doc.get("_id") instanceof Number
+                                                    && ((Number) doc.get("_id")).longValue()
+                                                            == 109);
             boolean inserted = docs.stream().anyMatch(doc -> "new-item".equals(doc.get("name")));
             if (updated && deleted && inserted) {
                 return;
@@ -195,7 +200,10 @@ class MySqlToMongoE2eITCase extends PipelineTestEnvironment {
 
     private static String findName(List<Document> docs, int id) {
         return docs.stream()
-                .filter(doc -> Integer.valueOf(id).equals(doc.get("_id")))
+                .filter(
+                        doc ->
+                                doc.get("_id") instanceof Number
+                                        && ((Number) doc.get("_id")).longValue() == id)
                 .map(doc -> doc.getString("name"))
                 .findFirst()
                 .orElse(null);
