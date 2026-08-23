@@ -154,20 +154,31 @@ public class MongoRowConverter {
         try {
             return convertArray(data.getArray(pos), arrayType.getElementType(), zoneId);
         } catch (RuntimeException arrayReadFailed) {
-            // MySQL SET is typed as ARRAY<STRING> but may arrive as a comma-separated string.
-            try {
-                String raw = data.getString(pos).toString();
-                if (raw == null || raw.isEmpty()) {
-                    return new ArrayList<Object>();
-                }
-                List<Object> values = new ArrayList<>();
-                for (String part : raw.split(",")) {
-                    values.add(part);
-                }
-                return values;
-            } catch (RuntimeException ignored) {
+            return convertSetStringFallback(data, pos, arrayType, arrayReadFailed);
+        }
+    }
+
+    private static Object convertSetStringFallback(
+            RecordData data, int pos, ArrayType arrayType, RuntimeException arrayReadFailed) {
+        switch (arrayType.getElementType().getTypeRoot()) {
+            case CHAR:
+            case VARCHAR:
+                break;
+            default:
                 throw arrayReadFailed;
+        }
+        try {
+            String raw = data.getString(pos).toString();
+            if (raw == null || raw.isEmpty()) {
+                return new ArrayList<Object>();
             }
+            List<Object> values = new ArrayList<>();
+            for (String part : raw.split(",")) {
+                values.add(part);
+            }
+            return values;
+        } catch (RuntimeException ignored) {
+            throw arrayReadFailed;
         }
     }
 

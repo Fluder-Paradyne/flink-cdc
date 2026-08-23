@@ -30,6 +30,10 @@ import org.apache.flink.cdc.common.types.RowType;
 import org.apache.flink.cdc.connectors.mongodb.utils.MongoIdExtractor;
 import org.apache.flink.cdc.runtime.typeutils.BinaryRecordDataGenerator;
 
+import com.mongodb.MongoCommandException;
+import com.mongodb.MongoSocketException;
+import com.mongodb.ServerAddress;
+import org.bson.BsonDocument;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
@@ -109,5 +113,22 @@ class MongoEventSinkWriterTest {
         assertThat(hash.hashcode(insert)).isEqualTo(hash.hashcode(moved));
         assertThat(hash.hashcode(insert)).isNotEqualTo(hash.hashcode(otherTable));
         assertThat(simple.primaryKeys()).containsExactly("id");
+    }
+
+    @Test
+    void testRetryableNetworkErrors() {
+        assertThat(
+                        MongoEventSinkWriter.isRetryable(
+                                new MongoSocketException("broken", new ServerAddress())))
+                .isTrue();
+    }
+
+    @Test
+    void testAuthAndCommandErrorsAreNotRetryable() {
+        MongoCommandException unauthorized =
+                new MongoCommandException(
+                        BsonDocument.parse("{ok: 0, errmsg: 'not authorized', code: 13}"),
+                        new ServerAddress());
+        assertThat(MongoEventSinkWriter.isRetryable(unauthorized)).isFalse();
     }
 }

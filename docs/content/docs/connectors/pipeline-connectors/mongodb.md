@@ -178,10 +178,13 @@ Usage Notes
 --------
 
 * Source tables must have a primary key. The sink fails if a table has none.
-* A single primary-key column becomes the MongoDB `_id`. Composite primary keys become a sub-document `_id`, e.g. `{col1: ..., col2: ...}`. Primary-key columns are not duplicated as regular fields.
+* A single primary-key column becomes the MongoDB `_id`. Integer primary keys (TINYINT / SMALLINT / INT / BIGINT) are stored as BSON Int64 so INT→BIGINT schema changes keep the same document. Composite primary keys become a sub-document `_id`, e.g. `{col1: ..., col2: ...}`. Primary-key columns are not duplicated as regular fields.
 * `INSERT` / `UPDATE` / `REPLACE` are written as `replaceOne` with upsert. `DELETE` is written as `deleteOne`. Writes are at-least-once and idempotent by `_id`.
+* All rows of a table are shuffled to the same sink subtask so a primary-key update can delete the old `_id` and upsert the new `_id` in order. A hot table therefore cannot use sink parallelism.
 * Schema mapping: source schema name → MongoDB database, table name → collection. Set `database` to override the database for all tables. Pipeline `route` can remap table ids.
-* `CreateTable` creates the collection if it does not exist. `DropTable` drops the collection. `TruncateTable` deletes all documents. Column-level schema changes are ignored because collections are schemaless.
+* `CreateTable` creates the collection if it does not exist. `DropTable` drops the collection. `TruncateTable` deletes all documents. Column-level schema changes are ignored because collections are schemaless. Pipeline `include.schema.changes` / `exclude.schema.changes` is honored (for example excluding `drop.table` and `truncate.table`). Renaming a primary-key column is remapped; dropping a primary-key column fails.
+* `buffer.time.max.ms` flushes an incomplete batch on a background timer, on the next record after the bound, or on checkpoint / close.
+* Failed bulk writes retry only network / labeled retryable errors. Authentication and other command errors fail immediately.
 * Supported MongoDB versions: 6.x and 7.x.
 
 Data Type Mapping
@@ -214,7 +217,7 @@ Data Type Mapping
     <tr>
       <td>DECIMAL(p, s)</td>
       <td>Decimal128</td>
-      <td>Falls back to string if the value is out of Decimal128 range.</td>
+      <td>Fails if the value is outside the BSON Decimal128 range.</td>
     </tr>
     <tr>
       <td>BOOLEAN</td>

@@ -18,6 +18,7 @@
 package org.apache.flink.cdc.connectors.mongodb.utils;
 
 import org.apache.flink.cdc.common.data.DecimalData;
+import org.apache.flink.cdc.common.data.GenericRecordData;
 import org.apache.flink.cdc.common.data.LocalZonedTimestampData;
 import org.apache.flink.cdc.common.data.TimestampData;
 import org.apache.flink.cdc.common.data.binary.BinaryStringData;
@@ -189,6 +190,39 @@ class MongoRowConverterTest {
         assertThatThrownBy(() -> MongoRowConverter.toDecimal128(new BigDecimal("1E7000")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Decimal128");
+    }
+
+    @Test
+    void testSetStringFallbackForStringArray() {
+        Schema schema =
+                Schema.newBuilder()
+                        .column(new PhysicalColumn("id", DataTypes.INT().notNull(), null))
+                        .column(
+                                new PhysicalColumn(
+                                        "tags", DataTypes.ARRAY(DataTypes.STRING()), null))
+                        .primaryKey("id")
+                        .build();
+        GenericRecordData record = new GenericRecordData(2);
+        record.setField(0, 1);
+        record.setField(1, BinaryStringData.fromString("red,green"));
+        Document document = MongoRowConverter.toDocument(record, schema, UTC);
+        assertThat(document.get("tags")).isInstanceOf(java.util.List.class);
+        assertThat((java.util.List<Object>) document.get("tags")).containsExactly("red", "green");
+    }
+
+    @Test
+    void testArrayFallbackRejectedForNonStringElement() {
+        Schema schema =
+                Schema.newBuilder()
+                        .column(new PhysicalColumn("id", DataTypes.INT().notNull(), null))
+                        .column(new PhysicalColumn("nums", DataTypes.ARRAY(DataTypes.INT()), null))
+                        .primaryKey("id")
+                        .build();
+        GenericRecordData record = new GenericRecordData(2);
+        record.setField(0, 1);
+        record.setField(1, BinaryStringData.fromString("1,2"));
+        assertThatThrownBy(() -> MongoRowConverter.toDocument(record, schema, UTC))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

@@ -128,6 +128,8 @@ class MySqlToMongoE2eITCase extends PipelineTestEnvironment {
                                 mysqlJdbcUrl, MYSQL_TEST_USER, MYSQL_TEST_PASSWORD);
                 Statement stmt = conn.createStatement()) {
             stmt.execute("UPDATE products SET name='updated-scooter' WHERE id=101");
+            stmt.execute("DELETE FROM products_on_hand WHERE product_id=109");
+            stmt.execute("DELETE FROM orders WHERE product_id=109");
             stmt.execute("DELETE FROM products WHERE id=109");
             stmt.execute(
                     "INSERT INTO products VALUES (default,'new-item','freshly inserted',1.23)");
@@ -136,7 +138,13 @@ class MySqlToMongoE2eITCase extends PipelineTestEnvironment {
         waitForChangelog(database, "products");
         List<Document> after = readAll(database, "products");
         assertThat(findName(after, 101)).isEqualTo("updated-scooter");
-        assertThat(after.stream().noneMatch(doc -> Integer.valueOf(109).equals(doc.get("_id"))))
+        assertThat(
+                        after.stream()
+                                .noneMatch(
+                                        doc ->
+                                                doc.get("_id") instanceof Number
+                                                        && ((Number) doc.get("_id")).longValue()
+                                                                == 109))
                 .isTrue();
         assertThat(after.stream().anyMatch(doc -> "new-item".equals(doc.get("name")))).isTrue();
     }

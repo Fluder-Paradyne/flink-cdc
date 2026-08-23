@@ -36,6 +36,8 @@ import org.apache.flink.cdc.connectors.mongodb.utils.MongoRowConverter;
 import org.apache.flink.cdc.connectors.mongodb.utils.MongoUtils;
 
 import com.mongodb.MongoException;
+import com.mongodb.MongoSocketException;
+import com.mongodb.MongoTimeoutException;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.model.BulkWriteOptions;
@@ -55,24 +57,42 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /** Buffers CDC events and flushes them as MongoDB bulk writes. */
 public class MongoEventSinkWriter implements SinkWriter<Event> {
 
     private static final Logger LOG = LoggerFactory.getLogger(MongoEventSinkWriter.class);
 
+    private static final String RETRYABLE_WRITE_LABEL = "RetryableWriteError";
+
     private final MongoSinkSettings settings;
     private final ZoneId zoneId;
     private final MongoClient client;
+    private final Object bufferLock = new Object();
+    private final ScheduledExecutorService flushScheduler;
     private final Map<TableId, Schema> schemaMaps = new HashMap<>();
     private final Map<MongoNamespace, List<WriteModel<Document>>> buffer = new LinkedHashMap<>();
     private int buffered = 0;
     private long lastFlushTimeMs = System.currentTimeMillis();
+    private volatile boolean closed;
 
     public MongoEventSinkWriter(MongoSinkSettings settings, ZoneId zoneId) {
         this.settings = settings;
         this.zoneId = zoneId;
         this.client = MongoUtils.createClient(settings);
+        this.flushScheduler =
+                Executors.newSingleThreadScheduledExecutor(
+                        runnable -> {
+                            Thread thread = new Thread(runnable, "mongo-sink-flush");
+                            thread.setDaemon(true);
+                            return thread;
+                        });
+        long intervalMs = Math.max(settings.getMaxTimeInBufferMs(), 1L);
+        this.flushScheduler.scheduleWithFixedDelay(
+                this::flushIfDue, intervalMs, intervalMs, TimeUnit.MILLISECONDS);
     }
 
     @Override
@@ -82,20 +102,28 @@ public class MongoEventSinkWriter implements SinkWriter<Event> {
             return;
         }
         if (event instanceof DataChangeEvent) {
-            addWriteModel((DataChangeEvent) event);
-            maybeFlush();
+            synchronized (bufferLock) {
+                addWriteModel((DataChangeEvent) event);
+                maybeFlush();
+            }
         }
     }
 
     @Override
     public void flush(boolean endOfInput) {
-        flushBuffer();
+        synchronized (bufferLock) {
+            flushBuffer();
+        }
     }
 
     @Override
     public void close() {
+        closed = true;
+        flushScheduler.shutdownNow();
         try {
-            flushBuffer();
+            synchronized (bufferLock) {
+                flushBuffer();
+            }
         } finally {
             client.close();
         }
@@ -194,6 +222,17 @@ public class MongoEventSinkWriter implements SinkWriter<Event> {
         buffered++;
     }
 
+    private void flushIfDue() {
+        synchronized (bufferLock) {
+            if (closed || buffered == 0) {
+                return;
+            }
+            if (System.currentTimeMillis() - lastFlushTimeMs >= settings.getMaxTimeInBufferMs()) {
+                flushBuffer();
+            }
+        }
+    }
+
     private void maybeFlush() {
         long now = System.currentTimeMillis();
         if (buffered >= settings.getMaxBatchSize()
@@ -226,14 +265,14 @@ public class MongoEventSinkWriter implements SinkWriter<Event> {
                 collection.bulkWrite(models, options);
                 return;
             } catch (MongoException e) {
-                if (attempt >= settings.getMaxRetries()) {
+                if (!isRetryable(e) || attempt >= settings.getMaxRetries()) {
                     throw new RuntimeException(
                             "Failed to flush "
                                     + models.size()
                                     + " MongoDB writes to "
                                     + namespace
                                     + " after "
-                                    + settings.getMaxRetries()
+                                    + attempt
                                     + " retries.",
                             e);
                 }
@@ -255,5 +294,15 @@ public class MongoEventSinkWriter implements SinkWriter<Event> {
                 }
             }
         }
+    }
+
+    static boolean isRetryable(MongoException exception) {
+        if (exception instanceof MongoSocketException
+                || exception instanceof MongoTimeoutException) {
+            return true;
+        }
+        return exception.hasErrorLabel(RETRYABLE_WRITE_LABEL)
+                || exception.hasErrorLabel(MongoException.TRANSIENT_TRANSACTION_ERROR_LABEL)
+                || exception.hasErrorLabel(MongoException.UNKNOWN_TRANSACTION_COMMIT_RESULT_LABEL);
     }
 }

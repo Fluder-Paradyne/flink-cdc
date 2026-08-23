@@ -67,10 +67,12 @@ public class MongoMetadataApplier implements MetadataApplier {
                             SchemaChangeEventType.ALTER_TABLE_COMMENT));
 
     private final MongoSinkSettings settings;
+    private Set<SchemaChangeEventType> enabledSchemaEvolutionTypes;
     private transient MongoClient client;
 
     public MongoMetadataApplier(MongoSinkSettings settings) {
         this.settings = settings;
+        this.enabledSchemaEvolutionTypes = new HashSet<>(SUPPORTED_TYPES);
     }
 
     @Override
@@ -100,8 +102,15 @@ public class MongoMetadataApplier implements MetadataApplier {
     }
 
     @Override
+    public MetadataApplier setAcceptedSchemaEvolutionTypes(
+            Set<SchemaChangeEventType> schemaEvolutionTypes) {
+        this.enabledSchemaEvolutionTypes = schemaEvolutionTypes;
+        return this;
+    }
+
+    @Override
     public boolean acceptsSchemaEvolutionType(SchemaChangeEventType schemaChangeEventType) {
-        return SUPPORTED_TYPES.contains(schemaChangeEventType);
+        return enabledSchemaEvolutionTypes.contains(schemaChangeEventType);
     }
 
     @Override

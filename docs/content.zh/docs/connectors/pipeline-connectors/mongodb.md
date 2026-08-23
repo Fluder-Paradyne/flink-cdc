@@ -178,10 +178,13 @@ sink:
 --------
 
 * 源表必须有主键，否则作业失败。
-* 单列主键会成为 MongoDB `_id`。复合主键会成为子文档 `_id`，例如 `{col1: ..., col2: ...}`。主键列不会再作为普通字段重复写入。
+* 单列主键会成为 MongoDB `_id`。整型主键（TINYINT / SMALLINT / INT / BIGINT）以 BSON Int64 存储，因此 INT→BIGINT 变更仍对应同一文档。复合主键会成为子文档 `_id`，例如 `{col1: ..., col2: ...}`。主键列不会再作为普通字段重复写入。
 * `INSERT` / `UPDATE` / `REPLACE` 使用带 upsert 的 `replaceOne`。`DELETE` 使用 `deleteOne`。语义为至少一次，并通过 `_id` 保证幂等。
+* 同一张表的所有行会路由到同一个 sink 子任务，以便主键变更时按序删除旧 `_id` 并 upsert 新 `_id`。热点表因此无法利用 sink 并行度。
 * 映射规则：源 schema 名 → MongoDB 数据库，表名 → 集合。可用 `database` 覆盖数据库。Pipeline 的 `route` 可以改写 TableId。
-* `CreateTable` 会在集合不存在时创建集合。`DropTable` 删除集合。`TruncateTable` 删除全部文档。列级 schema 变更会被忽略，因为集合是无模式的。
+* `CreateTable` 会在集合不存在时创建集合。`DropTable` 删除集合。`TruncateTable` 删除全部文档。列级 schema 变更会被忽略，因为集合是无模式的。Pipeline 的 `include.schema.changes` / `exclude.schema.changes` 会生效（例如排除 `drop.table`、`truncate.table`）。重命名主键列会被重映射；删除主键列会失败。
+* `buffer.time.max.ms` 会通过后台定时器、下一条记录到达、或 checkpoint / close 刷新未满批次。
+* 批量写入失败时仅重试网络错误和带重试标签的错误。鉴权和其他命令错误会立即失败。
 * 支持的 MongoDB 版本：6.x 和 7.x。
 
 数据类型映射
@@ -214,7 +217,7 @@ sink:
     <tr>
       <td>DECIMAL(p, s)</td>
       <td>Decimal128</td>
-      <td>超出 Decimal128 范围时回退为字符串。</td>
+      <td>超出 BSON Decimal128 范围时作业失败。</td>
     </tr>
     <tr>
       <td>BOOLEAN</td>
