@@ -1,0 +1,17 @@
+source:
+  type: tidb
+  name: TiDB Source
+  pd-addresses: pd:2379
+  tables: inventory.\.*
+  scan.startup.mode: initial
+  tikv.grpc.timeout_in_ms: 20000
+
+sink:
+  type: mongodb
+  name: MongoDB Sink
+  hosts: mongo:27017
+
+pipeline:
+  name: tidb-to-mongodb
+  parallelism: 1
+  schema.change.behavior: evolve
