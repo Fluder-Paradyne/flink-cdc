@@ -1,0 +1,130 @@
+services:
+  pd:
+    image: pingcap/pd:v6.5.0
+    hostname: pd
+    ports:
+      - "2379:2379"
+    command:
+      - --name=pd
+      - --client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://pd:2379
+      - --peer-urls=http://0.0.0.0:2380
+      - --advertise-peer-urls=http://pd:2380
+      - --initial-cluster=pd=http://pd:2380
+      - --data-dir=/data/pd
+      - --config=/pd.toml
+    volumes:
+      - ./config/pd.toml:/pd.toml:ro
+      - pd-data:/data/pd
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:2379/pd/api/v1/health >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  tikv:
+    image: pingcap/tikv:v6.5.0
+    hostname: tikv
+    ports:
+      - "20160:20160"
+    command:
+      - --addr=0.0.0.0:20160
+      - --advertise-addr=tikv:20160
+      - --data-dir=/data/tikv
+      - --pd=pd:2379
+      - --config=/tikv.toml
+    volumes:
+      - ./config/tikv.toml:/tikv.toml:ro
+      - tikv-data:/data/tikv
+    depends_on:
+      pd:
+        condition: service_healthy
+
+  tidb:
+    image: pingcap/tidb:v6.5.0
+    hostname: tidb
+    ports:
+      - "4000:4000"
+      - "10080:10080"
+    command:
+      - --store=tikv
+      - --path=pd:2379
+      - --advertise-address=tidb
+    depends_on:
+      - tikv
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:10080/status >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 15s
+
+  tidb-init:
+    image: mysql:8.0
+    depends_on:
+      tidb:
+        condition: service_healthy
+    volumes:
+      - ./tidb-init:/sql:ro
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -euo pipefail
+        until mysql -h tidb -P 4000 -uroot -e "SELECT 1" >/dev/null 2>&1; do
+          echo "waiting for TiDB SQL..."
+          sleep 2
+        done
+        mysql -h tidb -P 4000 -uroot < /sql/inventory.sql
+        echo "inventory.products loaded"
+    restart: "no"
+
+  mongo:
+    image: mongo:7.0.14
+    hostname: mongo
+    ports:
+      - "27018:27017"
+    command: ["mongod", "--bind_ip_all"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  jobmanager:
+    image: flink:1.20.3-scala_2.12-java17
+    hostname: jobmanager
+    ports:
+      - "8082:8081"
+    command: jobmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        execution.checkpointing.interval: 3000
+        rest.bind-address: 0.0.0.0
+    volumes:
+      - ./flink-cdc:/opt/flink-cdc
+    depends_on:
+      tidb-init:
+        condition: service_completed_successfully
+      mongo:
+        condition: service_healthy
+
+  taskmanager:
+    image: flink:1.20.3-scala_2.12-java17
+    hostname: taskmanager
+    command: taskmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        taskmanager.numberOfTaskSlots: 4
+        execution.checkpointing.interval: 3000
+    depends_on:
+      - jobmanager
+    volumes:
+      - ./flink-cdc:/opt/flink-cdc
+
+volumes:
+  pd-data: {}
+  tikv-data: {}
